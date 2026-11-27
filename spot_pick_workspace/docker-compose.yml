@@ -1,0 +1,59 @@
+name: spot-pick-advanced
+
+services:
+  spot_pick_db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-spot_pick_minimal_dev}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - pgdata_minimal:/var/lib/postgresql/data
+      - ./spot_pick_minimal/seed_minimal_sw001.sql:/docker-entrypoint-initdb.d/10_seed.sql:ro
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+    networks:
+      - backend_net
+    security_opt:
+      - no-new-privileges:true
+
+  app_server:
+    image: python:3.11-slim
+    restart: unless-stopped
+    init: true
+    working_dir: /workspace
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      spot_pick_db:
+        condition: service_healthy
+    volumes:
+      - .:/workspace
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-postgres}:${DB_PASSWORD_URL_ENCODED:-secret_password}@spot_pick_db:5432/${POSTGRES_DB:-spot_pick_minimal_dev}
+    command: sh -c "pip install --no-cache-dir -r spot_pick_minimal/requirements.txt && uvicorn spot_pick_minimal.app.main:app --host 0.0.0.0 --port 8000 --log-level info --reload"
+    networks:
+      - backend_net
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata_minimal:
+
+networks:
+  backend_net:
+    driver: bridge
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
